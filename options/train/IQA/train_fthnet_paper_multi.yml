@@ -1,0 +1,149 @@
+# Replicates the FTHNet training protocol from the paper:
+#   Gong et al., "Acquire continuous and precise score for fundus image quality assessment:
+#   FTHNet and FQS dataset", Scientific Reports 15:40524 (2025).
+# Section "Results / Implementation details":
+#   - 80% / 5% / 15% train / val / test split, drawn randomly in each round, 10 rounds
+#   - images at 384 x 384, horizontal flip + random crop augmentation
+#   - Adam, lr 0.5e-4 with linear annealing, batch size 16
+#   - 120000 iterations with 1000 warm-up iterations
+#   - Smooth L1 loss (section "Loss function")
+# Model: FTHNet-L, the best model in Tables 1-3: (N1, N2, N3, N4) = (2, 2, 6, 2), C = 64 (14.88 M params),
+#   W-MSA with window shift, stepwise Parameter Hypernetwork (FTHNet4, the arch of the released weights).
+#
+# Run: python ./basiqa/train_multi.py -opt ./options/train/IQA/train_fthnet_paper_multi.yml
+
+# general settings
+name: FTHNet_L_paper
+model_type: HyperIQAModel
+num_gpu: 1  # set num_gpu: 0 for cpu mode
+# manual_seed: 114514
+multitrain: true
+round: 10  # 10-round cross-validation
+dataset_random_fetch: true  # new random split every round
+random_fetch_path: ./datasets/FIQSDataset/meta_data.xlsx
+val_ratio: 0.05
+test_ratio: 0.15  # held out per round as experiments/<name>/models/<round>_holdout.csv
+# if dataset_random_fetch is on, the csv_path would be disbaled in the train and val phase.
+# a new csv would be created and saved in the models folder
+
+
+# dataset and data loader settings
+datasets:
+  train:
+    name: FundusIQA
+    type: ScoreImageDataset3
+    image_folder: ./datasets/FIQSDataset/images
+    csv_path: ./datasets/FIQSDataset/divisions/cross_validation-00-train.xlsx
+    io_backend:
+      type: disk
+
+    full_score: 100
+    image_size: !!int 384
+    flip: true
+    square_cut: true
+    augment_ratio: 10
+    mean: [0.485, 0.456, 0.406]
+    std: [0.229, 0.224, 0.225]
+
+    # data loader
+    use_shuffle: true
+    num_worker_per_gpu: 4
+    batch_size_per_gpu: 16
+    dataset_enlarge_ratio: 1
+    prefetch_mode: ~
+
+  val:
+    name: testFundus
+    type: ScoreImageDataset3
+    image_folder: ./datasets/FIQSDataset/images
+    csv_path: ./datasets/FIQSDataset/divisions/cross_validation-00-val.xlsx
+    io_backend:
+      type: disk
+
+    full_score: 100
+    image_size: 384
+    flip: false
+    square_cut: true
+    augment_ratio: 10
+    mean: [0.485, 0.456, 0.406]
+    std: [0.229, 0.224, 0.225]
+
+# network structures
+network_g:
+  type: FTHNet4
+  ffa_out_ch: 32
+  tn_in_ch: 384
+  hyper_in_ch: 384
+  embed_dim: 64
+  depths: [2, 2, 6, 2]
+  num_heads: [2, 4, 8, 16]
+  window_size: 12
+  drop_rate: 0.
+  attn_drop_rate: 0.
+  drop_path_rate: 0.1
+
+# path
+path:
+  pretrain_network_g:
+  strict_load_g: false
+  resume_state: ~
+
+# training settings
+train:
+  ema_decay: 0.99
+  optim_g:
+    type: Adam
+    lr: !!float 5e-5
+    weight_decay: 0.
+    betas: [0.9, 0.99]
+
+  scheduler:
+    type: LinearAnnealingLR
+    total_iter: 120000
+    eta_min: 0
+
+  total_iter: 120000
+  warmup_iter: 1000  # -1 for no warm up
+
+  # losses
+  pixel_opt:
+    type: SmoothL1Loss
+    loss_weight: !!float 1
+    reduction: mean
+
+
+# validation settings
+val:
+  val_freq: !!float 5000
+  save_img: true
+
+  metrics:
+    SRCC:
+      type: calculate_srcc
+      better: higher
+    PLCC:
+      type: calculate_plcc
+      better: higher
+    RMSE:
+      type: calculate_rmse
+      better: lower
+    PRsum:
+      type: calculate_PRsum
+      better: higher
+
+
+
+# logging settings
+logger:
+  print_freq: 1000
+  save_checkpoint_freq: !!float 5000
+  save_best: true
+  use_tb_logger: true
+  wandb:
+    project: ~
+    resume_id: ~
+
+# dist training settings
+dist_params:
+  backend: nccl
+  port: 29500
