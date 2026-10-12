@@ -94,3 +94,25 @@ class CosineAnnealingRestartLR(_LRScheduler):
             (1 + math.cos(math.pi * ((self.last_epoch - nearest_restart) / current_period)))
             for base_lr in self.base_lrs
         ]
+
+
+class LinearAnnealingLR(_LRScheduler):
+    """ Linear annealing learning rate scheme.
+
+    The lr decays linearly from the base lr to eta_min over total_iter iterations.
+
+    Args:
+        optimizer (torch.nn.optimizer): Torch optimizer.
+        total_iter (int): Iterations to anneal over.
+        eta_min (float): The minimum lr. Default: 0.
+        last_epoch (int): Used in _LRScheduler. Default: -1.
+    """
+
+    def __init__(self, optimizer, total_iter, eta_min=0, last_epoch=-1):
+        self.total_iter = total_iter
+        self.eta_min = eta_min
+        super(LinearAnnealingLR, self).__init__(optimizer, last_epoch)
+
+    def get_lr(self):
+        progress = min(self.last_epoch / self.total_iter, 1.0)
+        return [self.eta_min + (base_lr - self.eta_min) * (1 - progress) for base_lr in self.base_lrs]

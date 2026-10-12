@@ -85,10 +85,19 @@ def fetch_train_val_dataloader(round_num, opt, logger):
     scores = pd_data[score_col].tolist()
     total_len=len(scores)
     val_num=int(opt['val_ratio']*total_len)
+    # optional held-out test split (never seen in training or validation),
+    # saved as {round}_holdout.csv for evaluation with test.py afterwards
+    holdout_num=int(opt.get('test_ratio',0)*total_len)
+    holdout_names=[]
+    holdout_scores=[]
+    for i in range(0,holdout_num):
+        fortune=random.randrange(0,len(scores))
+        holdout_names.append(image_names.pop(fortune))
+        holdout_scores.append(scores.pop(fortune))
     test_names=[]
     test_scores=[]
     for i in range(0,val_num):
-        fortune=random.randrange(0,total_len-i)
+        fortune=random.randrange(0,len(scores))
         test_names.append(image_names.pop(fortune))
         test_scores.append(scores.pop(fortune))
 
@@ -103,6 +112,13 @@ def fetch_train_val_dataloader(round_num, opt, logger):
     csv_save_path= osp.join('experiments', opt['name'], 'models')
     saving1=train_pd.to_csv(osp.join(csv_save_path,f'{round_num}_train.csv'))
     saving2=test_pd.to_csv(osp.join(csv_save_path,f'{round_num}_test.csv'))
+    if holdout_num>0:
+        holdout_pd=pd.DataFrame({'file_name': holdout_names,
+                                 'meanOpinionScore': holdout_scores,
+                                 'opinion_score': holdout_scores,})
+        holdout_pd.to_csv(osp.join(csv_save_path,f'{round_num}_holdout.csv'))
+        logger.info(f'Round {round_num} split: train {len(image_names)}, val {len(test_names)}, '
+                    f'held-out test {len(holdout_names)}')
 
     for phase, dataset_opt in opt['datasets'].items():
         if phase == 'train':
