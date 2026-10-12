@@ -1,4 +1,36 @@
+# ---------------------------------------------------------------
+# Python
+# ---------------------------------------------------------------
+__pycache__/
 *.pyc
+
+# ---------------------------------------------------------------
+# Data and weights (too large for git, download separately)
+# ---------------------------------------------------------------
+# FIQS dataset, see README.md "Dataset"
 /datasets/FIQSDataset/
+# Released and trained checkpoints
 /pretrained_weight/net_g*
+
+# ---------------------------------------------------------------
+# Training and test outputs
+# ---------------------------------------------------------------
+# Training runs from basiqa/train_multi.py (checkpoints, states, logs).
+# Keep only the per-round split CSVs, which record the train/val/test images.
+/experiments/*/*
+!/experiments/*/models/
+/experiments/*/models/*
+!/experiments/*/models/*.csv
+# Test predictions and logs from basiqa/test.py
+/results/
+# TensorBoard event files
+/tb_logger/
+# Redirected stdout / stderr of detached runs
+*.out
+*.err
+
+# ---------------------------------------------------------------
+# Reference material
+# ---------------------------------------------------------------
+# Papers (copyrighted PDFs, kept locally only)
 /papers
