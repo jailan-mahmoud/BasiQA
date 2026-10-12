@@ -31,6 +31,9 @@ def test_pipeline(root_path):
         logger.info(f"Number of test images in {dataset_opt['name']}: {len(test_set)}")
         test_loaders.append(test_loader)
 
+    # show a progress bar while testing unless the config turns it off
+    opt['val'].setdefault('pbar', True)
+
     # create model
     model = build_model(opt)
 

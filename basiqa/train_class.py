@@ -7,6 +7,7 @@ import torch
 from os import path as osp
 import pandas as pd
 import numpy as np
+from tqdm import tqdm
 import ssl
 import urllib.request
 ssl._create_defalut_https_context=ssl._create_unverified_context
@@ -250,6 +251,10 @@ def train_pipeline(root_path):
       # this is very important for long term training
       # saving quite some storage!!!
       save_best_mode=True if opt['logger']['save_best'] else False
+      # progress bar over iterations (rank 0 only); set train.pbar: false to disable
+      use_pbar = opt['train'].get('pbar', True) and opt['rank'] == 0
+      pbar = tqdm(total=total_iters, initial=current_iter, unit='iter', dynamic_ncols=True,
+                  desc=f'Round {multi_round + 1}/{train_round}', disable=not use_pbar)
       last_best={}
 
       # begin
@@ -270,6 +275,7 @@ def train_pipeline(root_path):
               model.feed_data(train_data)
               model.optimize_parameters(current_iter)
               iter_timer.record()
+              pbar.update(1)
               if current_iter == 1:
                   # reset start time in msg_logger for more accurate eta_time
                   # not work in resume mode
@@ -281,6 +287,7 @@ def train_pipeline(root_path):
                   log_vars.update({'time': iter_timer.get_avg_time(), 'data_time': data_timer.get_avg_time()})
                   log_vars.update(model.get_current_log())
                   msg_logger(log_vars)
+                  pbar.set_postfix({k: f'{v:.4f}' for k, v in model.get_current_log().items()})
 
               # validation
               if opt.get('val') is not None and (current_iter % opt['val']['val_freq'] == 0):
@@ -311,6 +318,7 @@ def train_pipeline(root_path):
               train_data = prefetcher.next()
           # end of iter
       # end of epoch
+      pbar.close()
 
       consumed_time = str(datetime.timedelta(seconds=int(time.time() - start_time)))
       logger.info(f'End of training. Time consumed: {consumed_time}')

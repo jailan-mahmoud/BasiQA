@@ -1,10 +1,22 @@
 import datetime
 import logging
 import time
+from tqdm import tqdm
 
 from .dist_util import get_dist_info, master_only
 
 initialized_logger = {}
+
+
+class TqdmLoggingHandler(logging.StreamHandler):
+    """StreamHandler that prints through tqdm.write, so log lines do not break active progress bars."""
+
+    def emit(self, record):
+        try:
+            tqdm.write(self.format(record), file=self.stream)
+            self.flush()
+        except Exception:
+            self.handleError(record)
 
 
 class AvgTimer():
@@ -167,7 +179,7 @@ def get_root_logger(logger_name='basiqa', log_level=logging.INFO, log_file=None)
         return logger
 
     format_str = '%(asctime)s %(levelname)s: %(message)s'
-    stream_handler = logging.StreamHandler()
+    stream_handler = TqdmLoggingHandler()
     stream_handler.setFormatter(logging.Formatter(format_str))
     logger.addHandler(stream_handler)
     logger.propagate = False
