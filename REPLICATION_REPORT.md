@@ -26,6 +26,7 @@ A replication of the FTHNet paper using the authors' code: an overview of the pa
   - [4.2 Results](#42-results)
   - [4.3 Training progress](#43-training-progress)
   - [4.4 What the code does differently from the paper](#44-what-the-code-does-differently-from-the-paper)
+  - [4.5 How the authors' code runs the 10 rounds](#45-how-the-authors-code-runs-the-10-rounds)
 - [5. Inconsistencies within the paper](#5-inconsistencies-within-the-paper)
 - [6. Limitations and next steps](#6-limitations-and-next-steps)
 - [Appendices](#appendices)
@@ -47,7 +48,8 @@ Retraining FTHNet-L for one round, following the paper's training protocol, **ma
 | ✅ | **The paper's results are reproducible** with the authors' code, once the configuration is set to match the paper. |
 | ⚠️ | **None of the 52 training configs in the repository matches the paper's training setup**, including the "standard" config the README recommends. We had to write a new one. |
 | ⚠️ | **The implemented training pipeline differs from the one the paper describes**, most notably in data augmentation and in several training details the paper does not mention. |
-| ⚠️ | **The released pretrained weights cannot be tested cleanly.** They score SRCC ≈ 0.965 on FQS, above the paper, but their training split is unpublished, so the test images were probably seen in training. |
+| ⚠️ | **The authors' code has no separate test set.** Its "10-round cross-validation" scores each round on the same split it uses to pick the best checkpoint, and reports the median of those best validation scores (section 4.5). |
+| ⚠️ | **The released pretrained weights cannot be tested cleanly.** They score SRCC ≈ 0.965 on FQS, above the paper, but we could not find which images they were trained on, so the test images were probably seen in training. |
 
 > **Caveat.** Our result is one training round on one random split; the paper summarizes 10 rounds. It shows the paper's performance is reachable, not that our run is better.
 
@@ -206,7 +208,7 @@ The authors provide trained FTHNet-L weights (`net_g_226264S4.pth`). We tested t
 
 **Comparison with the paper:** the released weights score about **0.03 higher in SRCC and PLCC** and **1.7 points lower in RMSE** than the paper reports.
 
-> **These scores are not a valid test result.** The weights were trained on FQS, but the authors have not published which images were in their training split. Many of the images tested above were therefore probably seen in training, which inflates the scores. The 5-image sample set is too small to judge quality at all; it only confirms the pipeline works.
+> **These scores are not a valid test result.** The weights were trained on FQS, but we could not find which images were in their training split: it is not given in the paper, the repository or the dataset download, and the one set of split files provided does not match the weights (below). Many of the images tested above were therefore probably seen in training, which inflates the scores. The 5-image sample set is too small to judge quality at all; it only confirms the pipeline works.
 
 **Can the training split be recovered?** The dataset ships with 10 fold files (`divisions/`). If the weights came from one of those folds, that fold's test images should show clearly higher error than the rest. They do not: error is uniform across every fold's train, validation and test images (SRCC 0.956–0.969, RMSE 5.0–5.6; [Appendix B](#appendix-b-released-weights-per-fold)). So the released weights' training split is unknown.
 
@@ -320,6 +322,25 @@ The code follows the paper's overall design and matches its parameter count (14.
 | Last parameter-generating layer | Same structure as the other four | Two plain linear layers | ⚠️ |
 | Target-network activations | Not specified | Sigmoid after each of the first four layers | ➕ |
 
+### 4.5 How the authors' code runs the 10 rounds
+
+The paper says only that "10-round cross-validation is applied". The released code (`basiqa/train_multi.py`) does the following:
+
+| Step | Authors' code | Our run |
+| --- | --- | --- |
+| Split per round | New random **80 / 20** split into a training file and a file named `_test.csv`; there is no third split | Random 80 / 5 / 15, with a separate held-out test file |
+| Use of the `_test.csv` split | Loaded as the **validation** set, scored every 5,000 iterations | Validation only; the held-out test split is scored once, at the end |
+| Score kept per round | Each metric's **best** validation value, possibly from different iterations | Final weights, tested once |
+| Summary across rounds | **Median** of the 10 best validation values; no mean, standard deviation or confidence interval | One round so far |
+| Models combined? | No: no pooling or ensembling of the 10 models | — |
+
+**Consequences:**
+
+- **There's no independent test.** The same split chooses the best checkpoint and provides the reported score, so the result is optimistic: it is the best of about 24 noisy checks.
+- **The splits overlap.** The 10 random splits are drawn independently, so some images are evaluated in several rounds and others never. The 10 `divisions/` folds in the dataset download (produced by its `dataset_fetch.py`) overlap too: 232 images appear in no fold's test set.
+- **The released pipeline doesn't run on the released data.** The split function writes scores under `opinion_score`, but the dataset loader reads only `meanOpinionScore`, so every score becomes NaN. The configs also point to a split source file (`score_list_new.csv`) that isn't distributed. We fixed both in our version.
+- **The paper's numbers cannot be traced.** The paper does not say whether its figures are this median, a mean or a single round, and no training logs are released.
+
 ---
 
 ## 5. Inconsistencies within the paper
@@ -338,7 +359,7 @@ The code follows the paper's overall design and matches its parameter count (14.
 
 | Limitation | Possible next step | Cost |
 | --- | --- | --- |
-| One round instead of 10, so the result depends on one random split | Run the remaining 9 rounds and report the median, as in the paper | ≈ 7 days of GPU time |
+| One round instead of 10, so the result depends on one random split | Run the remaining 9 rounds, each tested on its own held-out split; report mean ± standard deviation, plus the median for comparison with the authors' code | ≈ 7 days of GPU time |
 | Augmentation follows the code, not the paper's description | Retrain with vertical flips and a direct resize to 384 | ≈ 18 h per round |
 | Random-crop testing makes every result slightly noisy | Use a deterministic evaluation (whole resized image, or fixed crops) | Small code change |
 | Three-level classification and the external EyeQ test were not replicated | Map predicted scores to Good / Usable / Reject, and test on EyeQ | Hours; EyeQ must be downloaded |
