@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Run baseline rounds one after another on this machine, detached from the terminal.
+#   tools/run_rounds_queue.sh 1 6             # rounds 1..6
+#   WAIT_PID=528178 tools/run_rounds_queue.sh 1 6   # first wait for a running job to exit
+# Each round resumes if it was interrupted and is skipped if already finished.
+# The queue stops at the first round that exits without its final checkpoint.
+# Log: experiments/FTHNet_L_baseline_queue.log. Stop: pkill -f run_rounds_queue.sh,
+# then stop the current round with pkill -f "name=FTHNet_L_baseline_r<R>".
+set -euo pipefail
+cd "$(dirname "$0")/.."
+FIRST=${1:?first round}
+LAST=${2:?last round}
+if [[ -z "${QUEUE_DETACHED:-}" ]]; then
+  QUEUE_DETACHED=1 setsid nohup "$0" "$@" >> experiments/FTHNet_L_baseline_queue.log 2>&1 < /dev/null &
+  echo "queue started (pid $!), log: experiments/FTHNet_L_baseline_queue.log"
+  exit 0
+fi
+
+PY=${PY:-$HOME/miniconda3/envs/basiqa/bin/python}
+log() { echo "$(date '+%F %T') $*"; }
+
+if [[ -n "${WAIT_PID:-}" ]]; then
+  log "waiting for pid $WAIT_PID to exit"
+  while kill -0 "$WAIT_PID" 2>/dev/null; do sleep 60; done
+fi
+
+for R in $(seq "$FIRST" "$LAST"); do
+  NAME=FTHNet_L_baseline_r$R
+  DONE=experiments/$NAME/models/${R}_net_g_latest.pth
+  if [[ -f $DONE ]]; then log "round $R already finished, skipping"; continue; fi
+  log "round $R starting"
+  set +e
+  "$PY" -W ignore basiqa/train_multi.py -opt options/train/IQA/train_fthnet_baseline.yml \
+    --auto_resume --force_yml "round_ids=[$R]" "name=$NAME" train:pbar=false \
+    >> "experiments/$NAME.out" 2>&1 < /dev/null
+  STATUS=$?
+  set -e
+  if [[ $STATUS -ne 0 || ! -f $DONE ]]; then
+    log "round $R failed (exit $STATUS); see experiments/$NAME.out. Queue stopped."
+    exit 1
+  fi
+  log "round $R finished"
+done
+log "all rounds $FIRST-$LAST finished"

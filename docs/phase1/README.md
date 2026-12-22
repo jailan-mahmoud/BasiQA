@@ -9,7 +9,7 @@ with error bars.*
 | Environment | ✅ Done (below) |
 | Single model vs ensemble | ✅ Resolved from the code: the paper's numbers come from single models |
 | Label checks (proposal 5.2) | ✅ Done: [label_checks.md](label_checks.md) |
-| 10-round baseline | ⏳ Running: round 0 started 22 Dec 2026 on the local GPU |
+| 10-round baseline | ⏳ Running on the local GPU: round 0 started 22 Dec 2026, rounds 1–9 queued behind it, all done about 28 Dec |
 | Error-bar summary | Tool ready ([tools/evaluate_rounds.py](../../tools/evaluate_rounds.py)); runs once all rounds finish |
 
 ---
@@ -61,12 +61,17 @@ paper, 450 images (20%) are in no test split and 119 are in four or more.
 
 ```bash
 tools/run_round_local.sh 0                        # train or resume round 0, detached; log in experiments/
+tools/run_rounds_queue.sh 1 9                     # rounds 1–9 back to back, detached; skips finished rounds
 python tools/evaluate_rounds.py --exp "experiments/FTHNet_L_baseline_r{r}" --rounds 0-9 \
     --opt options/train/IQA/train_fthnet_baseline.yml --out results/phase1_baseline --random_repeats 3
 ```
 
-On Kaggle: [kaggle/fthnet_baseline_round.ipynb](../../kaggle/fthnet_baseline_round.ipynb), one round per
-run, resuming from the previous run's output.
+The queue waits for a running job first if `WAIT_PID=<pid>` is set, resumes an interrupted round, and
+stops at the first round that ends without its final checkpoint. Its log is
+`experiments/FTHNet_L_baseline_queue.log`. After a reboot, rerun the same command.
+
+On Kaggle (not used for the baseline, see §5): [kaggle/fthnet_baseline_round.ipynb](../../kaggle/fthnet_baseline_round.ipynb),
+one round per run, resuming from the previous run's output.
 
 ### What the summary reports
 
@@ -127,16 +132,17 @@ closely (PLCC 0.982 vs 0.939–0.959). A data-derived weighting has something to
 
 ## 5. Compute plan
 
-One round takes about 13.6 h on the local GPU, so 10 rounds take about 6 days if the laptop does nothing
-else. Kaggle's free tier (30 GPU-hours a week, 12-hour sessions) adds about two rounds a week.
+One round takes about 13.5 h on the local GPU, so all 10 rounds run there back to back: round 0 started
+22 Dec 2026 and round 9 should finish about 28 Dec. The laptop must stay on, plugged in and awake (lid
+open) until then.
 
-| Where | Rounds | When |
-| --- | --- | --- |
-| Local RTX 4050 | 0 (running), then 1–6 back to back | About 4 days |
-| Kaggle P100 / T4 | 7, 8, 9 | In parallel; about 1.5 weeks of quota |
-
-Colab's free tier disconnects unpredictably and has no background runs, so it is only a fallback;
-resuming now works, so a cut-off session loses at most 5,000 iterations.
+Kaggle was the original plan for rounds 7–9 but would finish last. Its T4 is slower than the local GPU
+(roughly 20–25 h a round), and 30 GPU-hours a week with 12-hour sessions allow about one round a week,
+so three rounds would take about three weeks. Kaggle has no paid tier. Colab's free tier disconnects
+unpredictably and has no background runs. A paid Colab A100 (Pro or Pro+ compute units) would run a
+round in an estimated 3–4 h, saving only about two days here; it becomes worth it for later phases that
+need several more sets of 10 rounds. The Kaggle notebook stays as a fallback; resuming works, so a
+cut-off session loses at most 5,000 iterations.
 
 **Schedule.** Months 1–3 ended in November. Finishing the baseline in about a week keeps Strategy 6.1
 (months 4–5) inside January. Later strategies are compared on the same 10 splits, but they may not need
