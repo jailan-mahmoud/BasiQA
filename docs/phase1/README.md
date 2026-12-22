@@ -1,0 +1,145 @@
+# Phase 1: baseline with error bars, ensemble question, label checks
+
+Proposal, section 9, months 1–3: *set up the environment, reproduce the original model, resolve the
+single-model versus ensemble comparison, run the label checks.* Output: *a baseline matching the paper,
+with error bars.*
+
+| Task | Status |
+| --- | --- |
+| Environment | ✅ Done (below) |
+| Single model vs ensemble | ✅ Resolved from the code: the paper's numbers come from single models |
+| Label checks (proposal 5.2) | ✅ Done: [label_checks.md](label_checks.md) |
+| 10-round baseline | ⏳ Running: round 0 started 22 Dec 2026 on the local GPU |
+| Error-bar summary | Tool ready ([tools/evaluate_rounds.py](../../tools/evaluate_rounds.py)); runs once all rounds finish |
+
+---
+
+## 1. Environment
+
+| | |
+| --- | --- |
+| Machine | RTX 4050 Laptop (6 GB), 20 CPU threads, 23 GB RAM |
+| Python env | conda `basiqa`, Python 3.10, PyTorch 2.11 (CUDA 13.0), requirements.txt |
+| SoftPool | Built from <https://github.com/alexandrosstergiou/SoftPool> with `cuda-nvcc` 13.0 from conda (`nvidia/label/cuda-13.0.0`) |
+| Dataset | FQS from figshare (doi:10.6084/m9.figshare.28129847), 9.74 GB zip, in `datasets/FIQSDataset/` |
+| Image cache | `datasets/FIQSDataset/images_512/` (529 MB), made by [tools/cache_resized.py](../../tools/cache_resized.py) |
+| Speed | 0.415 s per iteration at batch 16, so about 13.6 h per 120,000-iteration round; 4.3 GB GPU memory |
+
+The dataset release, checked on download:
+
+- `images/`: 2,246 PNGs at 1024 × 1024. (USAGE.md calls them "384-px"; they are not.)
+- `full_size_images/`: 2,246 PNGs at 1944 × 1942, not square. This matters for Strategy 6.1.
+- `meta_data.xlsx`: per image, six rater scores `doc1`–`doc6`, three rater labels `level1`–`level3`
+  (0 Good, 1 Usable, 2 Reject), `qualityLevel` and `meanOpinionScore`.
+
+The 512 cache is exact. The loader resizes every image to 512 × 512 before cropping, and PIL returns an
+unchanged copy for a same-size resize, so the network sees identical pixels. The tool checks this on
+every run. The cache removes the 1024-pixel decode from each step and makes the dataset small enough
+for Kaggle.
+
+## 2. How the baseline is run
+
+The training settings are the paper's, unchanged from
+[train_fthnet_paper_multi.yml](../../options/train/IQA/train_fthnet_paper_multi.yml), which matched the
+paper in the earlier one-round replication ([REPLICATION_REPORT.md](../../REPLICATION_REPORT.md)).
+What changes is how the 10 rounds are organized
+([train_fthnet_baseline.yml](../../options/train/IQA/train_fthnet_baseline.yml)):
+
+| Change | Why |
+| --- | --- |
+| **10 fixed splits**, drawn once with seed 2026 ([tools/make_splits.py](../../tools/make_splits.py)) into [splits/fqs_seed2026/](../../splits/fqs_seed2026/) | Every later strategy trains and tests on exactly these images, so each improvement is a paired comparison, round by round. A resumed round keeps its split. |
+| **One round per job** (`round_ids=[k]`) | Rounds can run in parallel on different machines (local GPU, Kaggle). |
+| **Seed per round** (2026 + k) | A round gives the same run whether it is trained alone or after others. |
+| **Resumable checkpoints** every 5,000 iterations, newest only | Kaggle stops sessions at 12 h. Resuming was broken in the released code: it looked for `net_g_<iter>.pth`, but the code saves `<round>_net_g_<iter>.pth`. Fixed in [basiqa/train_multi.py](../../basiqa/train_multi.py). |
+| **Validation history** in `experiments/<name>/val_history.csv` | Rebuilds the authors' summary statistic (below) even across resumed sessions. |
+| **Fixed ten-crop test input** (`fixed_crops: true`): 4 corners + centre, then mirrored, at 512 scale | The authors test on 10 *random* crops; in the earlier run, re-testing the same model moved SRCC by up to 0.007, the size of the published gaps between methods. |
+
+Split sizes per round: 1,798 train, 112 validation, 336 test. Because the splits are random, as in the
+paper, 450 images (20%) are in no test split and 119 are in four or more.
+
+**Commands:**
+
+```bash
+tools/run_round_local.sh 0                        # train or resume round 0, detached; log in experiments/
+python tools/evaluate_rounds.py --exp "experiments/FTHNet_L_baseline_r{r}" --rounds 0-9 \
+    --opt options/train/IQA/train_fthnet_baseline.yml --out results/phase1_baseline --random_repeats 3
+```
+
+On Kaggle: [kaggle/fthnet_baseline_round.ipynb](../../kaggle/fthnet_baseline_round.ipynb), one round per
+run, resuming from the previous run's output.
+
+### What the summary reports
+
+For each round, the final EMA weights are tested on the round's held-out split. The summary
+([tools/evaluate_rounds.py](../../tools/evaluate_rounds.py)) reports:
+
+- **Image-level** SRCC / PLCC / RMSE (mean of the 10 crops per image): the primary numbers.
+- **Crop-level** metrics (all 10 × N predictions pooled), which is how the authors' code computes them.
+- Across rounds: mean ± SD, median, range, a plain 95% t interval, and the **Nadeau–Bengio corrected**
+  interval. The correction widens the variance by (1/k + n_test/n_train) because random splits share
+  training images; the plain interval is too narrow.
+- A bootstrap 95% interval over the test images of each round.
+- **The authors' statistic, from the same runs:** the best validation value of each metric in each round
+  (at any of the 24 checks), then the median over rounds. It is optimistic, because the validation split
+  both picks the value and reports it. Putting it next to the held-out test mean shows how much of the
+  paper's number comes from that choice.
+- **Published gaps against the round-to-round SD:** each gap in the paper's Table 1 (FTHNet-L vs
+  FTHNet-S, HyperIQA, …) divided by our SD, to show which differences exceed random variation.
+- With `--random_repeats`, the authors' random-crop evaluation repeated, to measure its noise.
+
+## 3. Single model or ensemble?
+
+The proposal (section 5.1) says the authors' evaluation script averages the predictions of all ten
+cross-validation models into one ensemble. **The code does not do that.**
+
+- The averaging script, [tools/result_combine.py](../../tools/result_combine.py), cuts a prediction file
+  into 10 consecutive blocks and averages them (its variable is named `fold = 10`).
+- Those blocks are not models. With `augment_ratio: 10`, `ScoreImageDataset3` repeats the image list
+  10 times, and each copy gets a different random crop. A prediction file from one model therefore holds
+  10 blocks of the same images: the script averages **10 crops of one model**, which is test-time
+  augmentation.
+- `basiqa/train_multi.py` keeps each round's best validation values and reports their median. No step
+  pools the 10 models (REPLICATION_REPORT.md, section 4.5).
+
+**Conclusion:** the published numbers are single-model numbers, so they can be compared directly with a
+single model per round. The proposal's section 5.1 should be corrected.
+
+**A 10-model ensemble cannot be tested on FQS.** With random splits every image is in the training
+split of most other rounds, so no FQS image is unseen by all 10 models. An ensemble can only be tested
+on an external set (EyeQ, DeepDRiD, DRIMDB). That belongs with the external testing in months 8–10 and
+costs no extra training, since the 10 baseline models are reused.
+
+## 4. Label checks
+
+Full report: [label_checks.md](label_checks.md) ([tools/label_checks.py](../../tools/label_checks.py)).
+
+| Check | Result | Consequence |
+| --- | --- | --- |
+| Paper's statistics | Spread quartiles match exactly (2.52 / 4.34 / 6.36) when the SD divides by n. Class counts differ by 1–2 (514 / 794 / 938). **25** images score above 90, not 15. | Small errors in the paper; the proposal's "15 images above 90" (section 6.4) should read 25. |
+| 1. MOS aggregation | The MOS is the **plain mean** of the six scores for 100% of images. No choice of three double-weighted raters fits (best: 4.6% of images). | The seniority weighting the paper describes was not applied. Strategy 6.2 starts from a plain mean, not a seniority-weighted one. |
+| 2. Consensus adjustment | **No evidence.** Disagreement has a *longer* tail than independent scoring would give (4.5% of images differ by more than 30 points, against 1.3–2.4% expected; largest gap 39). A quarter of images agree more tightly than expected, which shared reference images explain. | The disagreement signal Strategies 6.2 and 6.3 rely on is genuine, not narrowed by discussion. The proposal's concern in section 10 does not apply. |
+| 3. Anchor clustering | Mild: 27.8% of scores fall on multiples of 5 (20% without clustering). One rater (doc6) shows none. | Raters used the ±2 fine adjustment most of the time. Score resolution is about 1 point, not 5, so the label floor is the rater noise (SD of the mean ≈ 1.9), not 5-point steps. |
+| 4. Labels vs scores | Only **three** label columns exist. Only `level2` matches a rater's scores well (doc5, 88%); `level1` and `level3` match no rater's scores above 78%. `qualityLevel` is the majority of the three labels (99.7%) and **disagrees with the category of the MOS for 15.4% of images**, mostly MOS-Usable images labelled Good (164) or Reject (111). | The three-class labels follow a different judgement than the score thresholds 80 / 60. Mapping even perfect score predictions to classes would top out near 85% agreement with `qualityLevel`. This matters for the paper's three-class results and for the thresholds in section 8. |
+
+**Preview for Strategy 6.2.** The raters differ more in consistency than in harshness. Biases are within
+±1.1 points, but noise SD ranges from 3.8 (doc6) to 6.9 (doc5), and doc6 tracks the other five far more
+closely (PLCC 0.982 vs 0.939–0.959). A data-derived weighting has something to find.
+
+## 5. Compute plan
+
+One round takes about 13.6 h on the local GPU, so 10 rounds take about 6 days if the laptop does nothing
+else. Kaggle's free tier (30 GPU-hours a week, 12-hour sessions) adds about two rounds a week.
+
+| Where | Rounds | When |
+| --- | --- | --- |
+| Local RTX 4050 | 0 (running), then 1–6 back to back | About 4 days |
+| Kaggle P100 / T4 | 7, 8, 9 | In parallel; about 1.5 weeks of quota |
+
+Colab's free tier disconnects unpredictably and has no background runs, so it is only a fallback;
+resuming now works, so a cut-off session loses at most 5,000 iterations.
+
+**Schedule.** Months 1–3 ended in November. Finishing the baseline in about a week keeps Strategy 6.1
+(months 4–5) inside January. Later strategies are compared on the same 10 splits, but they may not need
+all 10 rounds of 120,000 iterations each. Validation plateaued after about 30,000 iterations in the
+earlier run, so a shorter schedule, applied equally to the baseline and each strategy, is an option to
+decide on once the 10 full rounds show the variance.
