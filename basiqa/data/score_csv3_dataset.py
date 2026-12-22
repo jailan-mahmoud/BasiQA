@@ -1,3 +1,4 @@
+import torchvision
 import pandas as pd
 import numpy as np
 import os
@@ -42,6 +43,10 @@ class ScoreImageDataset3(data.Dataset):
         if self.mean is not None or self.std is not None:
           print('Normlizing Active')
         self.augment_ratio=opt['augment_ratio'] if 'augment_ratio' in opt else None
+        # fixed_crops: deterministic test input. With augment_ratio 10, copy k of an image is crop k of
+        # torchvision's TenCrop (4 corners + centre, then the same 5 mirrored) of the 512 x 512 resized
+        # image, instead of a random crop, so repeated evaluations give identical results.
+        self.fixed_crops = opt.get('fixed_crops', False)
 
         # read csv and build a data list
         self.dt_folder = opt['image_folder']
@@ -59,6 +64,10 @@ class ScoreImageDataset3(data.Dataset):
             self.scores = pd_data['meanOpinionScore'].tolist()
         else:
             self.scores = [None] * len(self.image_names)
+
+        self.num_unique = len(self.image_names)
+        if self.fixed_crops and self.augment_ratio != 10:
+            raise ValueError('fixed_crops needs augment_ratio: 10 (one copy per TenCrop crop)')
 
         # make augment
         # directly increase the lenth of list, will effect the validation time and epochs counting
@@ -89,7 +98,12 @@ class ScoreImageDataset3(data.Dataset):
 
         # augment
         # auto reshape and crop into size
-        img_data=augment3(img_data.convert('RGB'),resize=self.resize, flip=self.opt['flip'],patch_size=self.opt['image_size'])
+        if self.fixed_crops:
+            img = torchvision.transforms.Resize((512, 512))(img_data.convert('RGB'))
+            crop = torchvision.transforms.TenCrop(self.opt['image_size'])(img)[index // self.num_unique]
+            img_data = torchvision.transforms.ToTensor()(crop)
+        else:
+            img_data=augment3(img_data.convert('RGB'),resize=self.resize, flip=self.opt['flip'],patch_size=self.opt['image_size'])
         # normalize (not recommanded)
         if self.mean is not None or self.std is not None:
             normalize(img_data, self.mean, self.std, inplace=True)

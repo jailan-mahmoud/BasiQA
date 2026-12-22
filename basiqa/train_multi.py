@@ -69,10 +69,60 @@ def create_train_val_dataloader(opt, logger):
 
     return train_loader, train_sampler, val_loaders, total_epochs, total_iters
 
+def get_round_ids(opt):
+    """Rounds this run trains: `round_ids` if given (e.g. [3]), else 0 .. round-1."""
+    if opt.get('round_ids') is not None:
+        ids = opt['round_ids']
+        return [int(ids)] if isinstance(ids, int) else [int(i) for i in ids]
+    return list(range(opt['round'] if opt['multitrain'] else 1))
+
+
+def copy_fixed_split(round_num, opt, logger):
+    """Copy the pre-drawn split of this round (tools/make_splits.py) into the models folder.
+
+    Files keep the names the rest of the code expects: <r>_train.csv (training),
+    <r>_test.csv (validation, as in the authors' code) and <r>_holdout.csv (test).
+    """
+    split_dir = opt['split_dir']
+    csv_save_path = osp.join('experiments', opt['name'], 'models')
+    parts = {'train': 'train', 'val': 'test', 'test': 'holdout'}
+    sizes = {}
+    for src, dst in parts.items():
+        frame = pd.read_csv(osp.join(split_dir, f'{round_num}_{src}.csv'))
+        frame.to_csv(osp.join(csv_save_path, f'{round_num}_{dst}.csv'))
+        sizes[src] = len(frame)
+    logger.info(f'Round {round_num} fixed split from {split_dir}: train {sizes["train"]}, '
+                f'val {sizes["val"]}, held-out test {sizes["test"]}')
+
+
+def prune_checkpoints(opt, round_num, keep_iter):
+    """Delete this round's older numbered checkpoints, keeping only `keep_iter` (and `latest`)."""
+    import glob, os
+    models = opt['path']['models']
+    for path in glob.glob(osp.join(models, f'{round_num}_net_g_*.pth')):
+        tag = osp.basename(path)[len(f'{round_num}_net_g_'):-len('.pth')]
+        if tag.isdigit() and int(tag) != keep_iter:
+            os.remove(path)
+    for path in glob.glob(osp.join(opt['path']['training_states'], '*.state')):
+        tag = osp.basename(path)[:-len('.state')]
+        if tag.isdigit() and int(tag) != keep_iter:
+            os.remove(path)
+
+
+def append_val_history(opt, round_num, current_iter, metric_results):
+    """Append one validation result to experiments/<name>/val_history.csv (survives resuming)."""
+    path = osp.join(opt['path']['experiments_root'], 'val_history.csv')
+    row = pd.DataFrame([{'round': round_num, 'iter': current_iter, **metric_results}])
+    row.to_csv(path, mode='a', header=not osp.exists(path), index=False)
+
+
 def fetch_train_val_dataloader(round_num, opt, logger):
     # random fetch a new train and val dataloaders
     #csv will be saved in models folder
     train_loader, val_loaders = None, []
+    if opt.get('split_dir'):
+        copy_fixed_split(round_num, opt, logger)
+        return build_round_loaders(round_num, opt, logger)
     fetch_path = opt['random_fetch_path']
     if fetch_path.lower().endswith(('.xlsx', '.xls')):
         raw_data = pd.read_excel(fetch_path)
@@ -120,7 +170,13 @@ def fetch_train_val_dataloader(round_num, opt, logger):
         holdout_pd.to_csv(osp.join(csv_save_path,f'{round_num}_holdout.csv'))
         logger.info(f'Round {round_num} split: train {len(image_names)}, val {len(test_names)}, '
                     f'held-out test {len(holdout_names)}')
+    return build_round_loaders(round_num, opt, logger)
 
+
+def build_round_loaders(round_num, opt, logger):
+    """Build the train and val dataloaders from this round's split files in the models folder."""
+    train_loader, val_loaders = None, []
+    csv_save_path = osp.join('experiments', opt['name'], 'models')
     for phase, dataset_opt in opt['datasets'].items():
         if phase == 'train':
             dataset_enlarge_ratio = dataset_opt.get('dataset_enlarge_ratio', 1)
@@ -180,6 +236,13 @@ def load_resume_state(opt):
         device_id = torch.cuda.current_device()
         resume_state = torch.load(resume_state_path, map_location=lambda storage, loc: storage.cuda(device_id))
         check_resume(opt, resume_state['iter'])
+        # training states carry no round number, so resuming is only defined for a run of one round;
+        # this code saves networks as <round>_net_g_<iter>.pth, not the net_g_<iter>.pth check_resume sets
+        round_ids = get_round_ids(opt)
+        if len(round_ids) != 1:
+            raise ValueError('Resuming needs a run of exactly one round: set round_ids, e.g. round_ids=[3]')
+        opt['path']['pretrain_network_g'] = osp.join(
+            opt['path']['models'], f'{round_ids[0]}_net_g_{resume_state["iter"]}.pth')
     return resume_state
 
 
@@ -214,16 +277,18 @@ def train_pipeline(root_path):
     tb_logger = init_tb_loggers(opt)
 
     # set the multi round
-    if opt['multitrain']:
-      train_round=opt['round']
-      logger.info(f'Model will be trained for {train_round} times')
-    else:
-      train_round=1
-      logger.info(f'Model will be trained for {train_round} times')
+    round_ids = get_round_ids(opt)
+    train_round = len(round_ids)
+    logger.info(f'Model will be trained for {train_round} times (rounds {round_ids})')
 
     store_best=[]
 
-    for multi_round in range(0,train_round):
+    for round_pos, multi_round in enumerate(round_ids):
+      # seed each round on its own, so a round gives the same run whether it is trained alone or after others
+      if opt.get('seed_per_round', False):
+        from utils import set_random_seed
+        set_random_seed(opt['manual_seed'] + multi_round)
+        logger.info(f'Round {multi_round}: random seed {opt["manual_seed"] + multi_round}')
       # create train and validation dataloaders
       if opt['dataset_random_fetch']:
         result=fetch_train_val_dataloader(multi_round, opt, logger)
@@ -233,7 +298,7 @@ def train_pipeline(root_path):
 
       # create model
       model = build_model(opt)
-      if resume_state:  # resume training
+      if resume_state and round_pos == 0:  # resume training (only the round the state belongs to)
           model.resume_training(resume_state)  # handle optimizers and schedulers
           logger.info(f"Resuming training from epoch: {resume_state['epoch']}, " f"iter: {resume_state['iter']}.")
           start_epoch = resume_state['epoch']
@@ -269,7 +334,7 @@ def train_pipeline(root_path):
       # progress bar over iterations (rank 0 only); set train.pbar: false to disable
       use_pbar = opt['train'].get('pbar', True) and opt['rank'] == 0
       pbar = tqdm(total=total_iters, initial=current_iter, unit='iter', dynamic_ncols=True,
-                  desc=f'Round {multi_round + 1}/{train_round}', disable=not use_pbar)
+                  desc=f'Round {multi_round} ({round_pos + 1}/{train_round})', disable=not use_pbar)
       last_best={}
 
       # begin
@@ -310,6 +375,7 @@ def train_pipeline(root_path):
                       logger.warning('Multiple validation datasets are *only* supported by SRModel.')
                   for val_loader in val_loaders:
                       model.validation(val_loader, current_iter, tb_logger, opt['val']['save_img'])
+                  append_val_history(opt, multi_round, current_iter, model.metric_results)
 
               # save models and training states
               # the saving model mode was changed into save current best only
@@ -327,6 +393,8 @@ def train_pipeline(root_path):
                 else:
                   logger.info('Saving models and training states.')
                   model.save(epoch, current_iter, multi_round)
+                  if opt['logger'].get('keep_last_checkpoint', False):
+                    prune_checkpoints(opt, multi_round, current_iter)
 
               data_timer.start()
               iter_timer.start()
