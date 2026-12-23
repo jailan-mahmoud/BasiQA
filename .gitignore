@@ -15,12 +15,9 @@ __pycache__/
 # ---------------------------------------------------------------
 # Training and test outputs
 # ---------------------------------------------------------------
-# Training runs from basiqa/train_multi.py (checkpoints, states, logs).
-# Keep only the per-round split CSVs, which record the train/val/test images.
-/experiments/*/*
-!/experiments/*/models/
-/experiments/*/models/*
-!/experiments/*/models/*.csv
+# Training runs from basiqa/train_multi.py (checkpoints, states, logs, split copies) and queue logs.
+# The baseline splits live in splits/; the earlier FTHNet_L_paper split CSVs stay tracked.
+/experiments/
 # Test predictions and logs from basiqa/test.py
 /results/
 # TensorBoard event files
