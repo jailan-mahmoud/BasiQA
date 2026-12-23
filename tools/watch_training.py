@@ -22,6 +22,7 @@ EXP = os.path.join(ROOT, 'experiments')
 TOTAL_ITER = 120000
 ROUNDS = 10
 ITER_RE = re.compile(r'^(\S+ \S+),\d+ INFO: .*iter:\s*([\d,]+).*time \(data\): ([\d.]+)')
+START_RE = re.compile(r'^(\S+ \S+),\d+ INFO: Start training from epoch: \d+, iter: (\d+)')  # also after a resume
 
 
 def bar(frac, width):
@@ -79,6 +80,10 @@ def render():
                 m = ITER_RE.search(line)
                 if m:
                     stamp, it, sec = m.group(1), int(m.group(2).replace(',', '')), float(m.group(3))
+                    break
+                m = START_RE.search(line)  # (re)started, no progress line yet
+                if m:
+                    stamp, it = m.group(1), int(m.group(2))
                     break
         if stamp and running():  # the log only has every 1000th iteration: estimate from the elapsed time
             elapsed = (datetime.now() - datetime.strptime(stamp, '%Y-%m-%d %H:%M:%S')).total_seconds()
