@@ -116,6 +116,30 @@ def append_val_history(opt, round_num, current_iter, metric_results):
     row.to_csv(path, mode='a', header=not osp.exists(path), index=False)
 
 
+def save_best_checkpoint(opt, model, round_num, current_iter, metric_results, logger):
+    """Keep <round>_net_g_best.pth: the weights with the highest validation PRsum (SRCC + PLCC) so far.
+
+    Separate from the regular checkpoints, so pruning and resuming are unaffected. The earlier values
+    come from val_history.csv, so the comparison survives a resume; ties keep the earlier weights.
+    """
+    import json
+    path = osp.join(opt['path']['experiments_root'], 'val_history.csv')
+    hist = pd.read_csv(path)
+    earlier = hist[(hist['round'] == round_num) & (hist['iter'] < current_iter)]['PRsum']
+    score = float(metric_results['PRsum'])
+    if len(earlier) and score <= earlier.max():
+        return
+    if hasattr(model, 'net_g_ema'):
+        model.save_network([model.net_g, model.net_g_ema], 'net_g', 'best', round=round_num,
+                           param_key=['params', 'params_ema'])
+    else:
+        model.save_network(model.net_g, 'net_g', 'best', round=round_num)
+    info = {'iter': current_iter, **{k: float(v) for k, v in metric_results.items()}}
+    with open(osp.join(opt['path']['models'], f'{round_num}_net_g_best.json'), 'w') as f:
+        json.dump(info, f, indent=2)
+    logger.info(f'New best validation PRsum {score:.4f} at iter {current_iter}: saved {round_num}_net_g_best.pth')
+
+
 def fetch_train_val_dataloader(round_num, opt, logger):
     # random fetch a new train and val dataloaders
     #csv will be saved in models folder
@@ -376,6 +400,8 @@ def train_pipeline(root_path):
                   for val_loader in val_loaders:
                       model.validation(val_loader, current_iter, tb_logger, opt['val']['save_img'])
                   append_val_history(opt, multi_round, current_iter, model.metric_results)
+                  if opt['logger'].get('save_best_checkpoint', False):
+                      save_best_checkpoint(opt, model, multi_round, current_iter, model.metric_results, logger)
 
               # save models and training states
               # the saving model mode was changed into save current best only

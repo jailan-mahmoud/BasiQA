@@ -8,6 +8,8 @@
 #   - images from the 512 x 512 cache (tools/cache_resized.py): the loader resizes to 512 first
 #     anyway, and PIL returns an unchanged copy for a same-size resize, so inputs are identical
 #   - a checkpoint every 5000 iterations, keeping only the newest (resumable on Kaggle)
+#   - plus <round>_net_g_best.pth, the weights with the best validation PRsum (round 0 got it when
+#     it was resumed at iteration 20000, seeded from that checkpoint, which was its best so far)
 #
 # One round:   python basiqa/train_multi.py -opt options/train/IQA/train_fthnet_baseline.yml \
 #                --force_yml round_ids=[0] name=FTHNet_L_baseline_r0
@@ -143,6 +145,7 @@ logger:
   save_checkpoint_freq: !!float 5000
   save_best: false
   keep_last_checkpoint: true
+  save_best_checkpoint: true  # also keep <round>_net_g_best.pth (highest validation PRsum)
   use_tb_logger: true
   wandb:
     project: ~

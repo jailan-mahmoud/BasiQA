@@ -51,6 +51,7 @@ What changes is how the 10 rounds are organized
 | **One round per job** (`round_ids=[k]`) | Rounds can run in parallel on different machines (local GPU, Kaggle). |
 | **Seed per round** (2026 + k) | A round gives the same run whether it is trained alone or after others. |
 | **Resumable checkpoints** every 5,000 iterations, newest only | Kaggle stops sessions at 12 h. Resuming was broken in the released code: it looked for `net_g_<iter>.pth`, but the code saves `<round>_net_g_<iter>.pth`. Fixed in [basiqa/train_multi.py](../../basiqa/train_multi.py). |
+| **Best-validation checkpoint** `<round>_net_g_best.pth`, kept beside the regular ones | Allows a third result: the checkpoint with the best validation PRsum (SRCC + PLCC), scored on the held-out split. The authors' `save_best` mode is not used, because it replaces the regular checkpoints and so breaks resuming. |
 | **Validation history** in `experiments/<name>/val_history.csv` | Rebuilds the authors' summary statistic (below) even across resumed sessions. |
 | **Fixed ten-crop test input** (`fixed_crops: true`): 4 corners + centre, then mirrored, at 512 scale | The authors test on 10 *random* crops; in the earlier run, re-testing the same model moved SRCC by up to 0.007, the size of the published gaps between methods. |
 
@@ -84,6 +85,8 @@ For each round, the final EMA weights are tested on the round's held-out split. 
   interval. The correction widens the variance by (1/k + n_test/n_train) because random splits share
   training images; the plain interval is too narrow.
 - A bootstrap 95% interval over the test images of each round.
+- With `--checkpoint best`, the same report for the best-validation checkpoints. Comparing it with the
+  final weights shows whether choosing a checkpoint on 112 validation images helps.
 - **The authors' statistic, from the same runs:** the best validation value of each metric in each round
   (at any of the 24 checks), then the median over rounds. It is optimistic, because the validation split
   both picks the value and reports it. Putting it next to the held-out test mean shows how much of the

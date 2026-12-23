@@ -1,6 +1,7 @@
 """Evaluate the 10 baseline rounds on their held-out test splits and summarize with error bars.
 
-For each round r it loads the final EMA weights (<exp>/models/<r>_net_g_latest.pth), scores every
+For each round r it loads the final EMA weights (<exp>/models/<r>_net_g_latest.pth; with
+--checkpoint best, the best-validation weights <r>_net_g_best.pth instead), scores every
 image of the round's held-out test split (<exp>/models/<r>_holdout.csv) and reports:
 
 - image level (primary): the mean of the 10 fixed TenCrop predictions per image, so each image
@@ -106,6 +107,8 @@ def main():
     parser.add_argument('--opt', required=True, help='training config (for network_g)')
     parser.add_argument('--images', default='datasets/FIQSDataset/images_512')
     parser.add_argument('--out', required=True)
+    parser.add_argument('--checkpoint', choices=['latest', 'best'], default='latest',
+                        help='latest: final weights; best: weights with the best validation PRsum')
     parser.add_argument('--random_repeats', type=int, default=0,
                         help='also run the authors\' random-crop evaluation this many times per round')
     parser.add_argument('--batch_size', type=int, default=20)
@@ -119,10 +122,10 @@ def main():
     sizes = {}
     for r in parse_rounds(args.rounds):
         exp = args.exp.format(r=r)
-        weights = osp.join(exp, 'models', f'{r}_net_g_latest.pth')
+        weights = osp.join(exp, 'models', f'{r}_net_g_{args.checkpoint}.pth')
         test_csv = osp.join(exp, 'models', f'{r}_holdout.csv')
         if not osp.exists(weights):
-            print(f'round {r}: no final weights at {weights}, skipped')
+            print(f'round {r}: no {args.checkpoint} weights at {weights}, skipped')
             continue
         net = build_network(dict(net_opt)).to(device).eval()
         net.load_state_dict(torch.load(weights, map_location=device)['params_ema'], strict=True)
@@ -181,8 +184,10 @@ def main():
     k = len(per_round)
     fmt = lambda m, x: f'{x:.3f}' if m == 'RMSE' else f'{x:.4f}'  # noqa: E731
     lines = [f'# Phase 1 baseline: FTHNet-L, {k} rounds', '',
-             f'Held-out test split per round: {sizes["n_test"]} images; training: {sizes["n_train"]}. '
-             'Final EMA weights after the full schedule; fixed TenCrop test input.', '',
+             f'Held-out test split per round: {sizes["n_test"]} images; training: {sizes["n_train"]}. ' +
+             ('Final EMA weights after the full schedule' if args.checkpoint == 'latest' else
+              'EMA weights from the checkpoint with the best validation PRsum in each round') +
+             '; fixed TenCrop test input.', '',
              '## Test results (image level: mean of 10 crops per image)', '',
              '| Metric | Mean ± SD | Median | Range | 95% CI (plain t) | 95% CI (corrected) | Paper |',
              '| --- | :---: | :---: | :---: | :---: | :---: | :---: |']
