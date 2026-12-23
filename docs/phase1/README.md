@@ -63,6 +63,7 @@ paper, 450 images (20%) are in no test split and 119 are in four or more.
 ```bash
 tools/run_round_local.sh 0                        # train or resume round 0, detached; log in experiments/
 tools/run_rounds_queue.sh 1 9                     # rounds 1–9 back to back, detached; skips finished rounds
+python3 tools/watch_training.py                   # live progress bars read from the logs (Ctrl+C to quit)
 python tools/evaluate_rounds.py --exp "experiments/FTHNet_L_baseline_r{r}" --rounds 0-9 \
     --opt options/train/IQA/train_fthnet_baseline.yml --out results/phase1_baseline --random_repeats 3
 ```
