@@ -9,8 +9,8 @@ with error bars.*
 | Environment | ✅ Done (below) |
 | Single model vs ensemble | ✅ Resolved from the code: the paper's numbers come from single models |
 | Label checks (proposal 5.2) | ✅ Done: [label_checks.md](label_checks.md) |
-| 10-round baseline | ⏳ Running on the local GPU: round 0 started 22 Dec 2026, rounds 1–9 queued behind it, all done about 28 Dec |
-| Error-bar summary | Tool ready ([tools/evaluate_rounds.py](../../tools/evaluate_rounds.py)); runs once all rounds finish |
+| 10-round baseline | ✅ Done: 10 rounds trained 22–28 Dec 2026 on the local GPU |
+| Error-bar summary | ✅ Done: [baseline_results.md](baseline_results.md). Held-out test SRCC 0.944 ± 0.008, PLCC 0.948 ± 0.008, RMSE 6.83 ± 0.53 (paper 0.936 / 0.944 / 7.02) |
 
 ---
 
