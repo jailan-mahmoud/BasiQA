@@ -146,31 +146,42 @@ The model pulls predictions toward the middle-high range where most training ima
 about 10 points on exactly the images where a quality score matters most clinically. This is the
 imbalance Strategy 6.4 targets, and RMSE by band is worth reporting for every strategy.
 
-## 6. A new label finding: three raters often give identical scores
+## 6. A new label finding: many doc4–doc6 scores are copies of the doc1–doc3 mean
 
-Raters doc4, doc5 and doc6 give exactly the same score far more often than any other pair:
+Raters doc4, doc5 and doc6 give exactly the same score far more often than any other pair (doc4 = doc5
+50.2%, doc4 = doc6 61.8%, doc5 = doc6 58.5%, all three 45.4%; pairs involving doc1, doc2 or doc3 match
+6.2–11.9% of the time). Looking closer, the shared score is not a joint opinion. It is **the mean of
+doc1–doc3, rounded up**:
 
-| Pair | Identical score |
+| Rater | Score equals the rounded-up mean of the other three in its group |
 | --- | :---: |
-| doc4 = doc5 | 50.2% |
-| doc4 = doc6 | 61.8% |
-| doc5 = doc6 | 58.5% |
-| any pair involving doc1, doc2 or doc3 | 6.2 – 11.9% |
-| doc4 = doc5 = doc6 | **45.4%** |
+| doc4 (mean of doc1–doc3) | 64.0% |
+| doc5 (mean of doc1–doc3) | 60.0% |
+| doc6 (mean of doc1–doc3) | 84.5% |
+| doc1, doc2, doc3 (best possible choice of three other raters) | 8.1–10.1% (chance) |
 
-Independent raters on a 0–100 scale rarely match exactly, as the 6–12% for the other pairs shows. Three
-raters matching on nearly half the images suggests that doc4, doc5 and doc6 often scored together or
-copied a shared score. It also fits two earlier observations: doc6 tracks the other raters unusually
-closely and never uses round-number anchors, and the three category labels (level1–3) sit next to these
-three raters in the metadata ([label_checks.md](label_checks.md)).
+When doc4–doc6 all agree, their score is that rounded mean on 99.2% of images. The copies appear across
+the file up to about image 1950 and are almost absent in the last ~300 images. The most likely
+explanation is that missing ratings were filled with the mean of the first three raters. That is a guess
+until the dataset authors confirm it.
 
-This changes the conclusion of label check 2 ("no evidence of consensus adjustment"). That check tested
-the spread of all six scores and found it wider than independent scoring would give. Partial consensus
-among three raters is consistent with that, because the other three raters still disagree. If confirmed,
-the MOS rests on roughly four independent opinions, not six. That widens the label uncertainty, and
-Strategies 6.2 and 6.3, which weight raters and use their disagreement, need to treat doc4–6 as one
-group. **Follow-up:** add this as a check in [tools/label_checks.py](../../tools/label_checks.py), and
-ask the dataset authors how doc4–6 scored.
+Consequences:
+
+- The median image has **4 independent scores, not 6**, and 45% of images have only 3. On those, the
+  MOS equals the mean of doc1–doc3 to within 0.33 points. The label noise is about 3.4 points (SD), not
+  the 2.7 that six independent raters would give.
+- **Label check 2 is corrected.** Its six-rater test was distorted by the copies. On the three
+  independent raters, the spread matches independent scoring, so there is still no sign of consensus
+  adjustment ([label_checks.md](label_checks.md), check 5b).
+- **The rater profile changes.** doc6 looked by far the most consistent rater only because most of its
+  scores are copies. On their own scores, doc4–doc6 look noisier than doc1–doc3.
+- **Strategies 6.2 and 6.3** must drop copied scores before weighting raters or using their
+  disagreement; with copies included, both would mostly learn the copying rule.
+- It does not change the baseline numbers above: the model is trained and tested on the MOS as
+  released, the same as the paper.
+
+The full analysis is check 5 in [label_checks.md](label_checks.md), produced by
+[tools/label_checks.py](../../tools/label_checks.py).
 
 ## Reproducing
 

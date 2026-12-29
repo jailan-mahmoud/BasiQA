@@ -87,8 +87,11 @@ The paper's two contributions address these:
 - **Sub-levels:** each category was then split into five sub-levels by severity of degradation, such as blur, haze or uneven lighting.
 - **Fine adjustment:** each score could be adjusted by ±2 points based on visible structures and lesions.
 - **Raters:** six raters (three ophthalmologists and three senior ophthalmologists) scored every image independently. The MOS in the released dataset is the **plain average** of the six scores. The paper describes a weighted average in which senior raters count double (section 5).
+  In the released scores, many doc4–doc6 entries are not independent: 64%, 60% and 85% of them equal the
+  mean of doc1–doc3 rounded up, so the median image has four independent scores, not six
+  ([docs/phase1/label_checks.md](docs/phase1/label_checks.md), check 5).
 
-**Score distribution.** Most images score between 60 and 80; very high (90–100) and very low scores are rare. Raters agree closely: half the images have a standard deviation below 4.34 points across the six raters.
+**Score distribution.** Most images score between 60 and 80; very high (90–100) and very low scores are rare. Raters agree closely: half the images have a standard deviation below 4.34 points across the six raters. Part of this agreement comes from the copied scores above, which sit at the centre of doc1–doc3 by construction.
 
 ### 1.3 Model: FTHNet
 
