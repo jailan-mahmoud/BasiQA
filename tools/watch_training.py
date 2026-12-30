@@ -3,8 +3,9 @@
 
     python3 tools/watch_training.py            # refresh every 10 s; Ctrl+C to quit
     python3 tools/watch_training.py --once     # print once and exit
+    python3 tools/watch_training.py --name FTHNet_L_baseline60k --total 60000   # the 60k re-run
 
-Shows the round in progress (from experiments/FTHNet_L_baseline_queue.log), its iteration, speed,
+Shows the round in progress (from experiments/<name>_queue.log), its iteration, speed,
 time left and latest validation, plus a bar over all rounds.
 """
 import argparse
@@ -19,6 +20,7 @@ from datetime import datetime, timedelta
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 EXP = os.path.join(ROOT, 'experiments')
+NAME = 'FTHNet_L_baseline'  # run name; rounds are <NAME>_r<k>
 TOTAL_ITER = 120000
 ROUNDS = 10
 ITER_RE = re.compile(r'^(\S+ \S+),\d+ INFO: .*iter:\s*([\d,]+).*time \(data\): ([\d.]+)')
@@ -39,22 +41,22 @@ def tail_lines(path, size=20000):
 
 
 def finished(r):
-    return os.path.exists(os.path.join(EXP, f'FTHNet_L_baseline_r{r}', 'models', f'{r}_net_g_latest.pth'))
+    return os.path.exists(os.path.join(EXP, f'{NAME}_r{r}', 'models', f'{r}_net_g_latest.pth'))
 
 
 def current_round():
-    log = os.path.join(EXP, 'FTHNet_L_baseline_queue.log')
+    log = os.path.join(EXP, f'{NAME}_queue.log')
     if os.path.exists(log):
         for line in reversed(tail_lines(log)):
             m = re.search(r'round (\d+) starting', line)
             if m:
                 return int(m.group(1))
-    outs = sorted(glob.glob(os.path.join(EXP, 'FTHNet_L_baseline_r*.out')), key=os.path.getmtime)
+    outs = sorted(glob.glob(os.path.join(EXP, f'{NAME}_r*.out')), key=os.path.getmtime)
     return int(re.search(r'_r(\d+)\.out$', outs[-1]).group(1)) if outs else None
 
 
 def latest_val(r):
-    path = os.path.join(EXP, f'FTHNet_L_baseline_r{r}', 'val_history.csv')
+    path = os.path.join(EXP, f'{NAME}_r{r}', 'val_history.csv')
     if not os.path.exists(path):
         return None
     with open(path) as f:
@@ -69,11 +71,11 @@ def running():
 def render():
     width = max(20, min(50, shutil.get_terminal_size().columns - 40))
     r = current_round()
-    lines = [f'FTHNet-L baseline   {datetime.now():%Y-%m-%d %H:%M:%S}   '
+    lines = [f'{NAME}   {datetime.now():%Y-%m-%d %H:%M:%S}   '
              f'training {"RUNNING" if running() else "NOT RUNNING"}', '']
     it, sec = 0, 0.40
     if r is not None and not finished(r):
-        out = os.path.join(EXP, f'FTHNet_L_baseline_r{r}.out')
+        out = os.path.join(EXP, f'{NAME}_r{r}.out')
         stamp = None
         if os.path.exists(out):
             for line in reversed(tail_lines(out)):
@@ -107,10 +109,14 @@ def render():
 
 
 def main():
+    global NAME, TOTAL_ITER
     p = argparse.ArgumentParser()
     p.add_argument('--once', action='store_true')
     p.add_argument('--every', type=float, default=10)
+    p.add_argument('--name', default=NAME, help='run name (rounds are <name>_r<k>)')
+    p.add_argument('--total', type=int, default=TOTAL_ITER, help='iterations per round')
     args = p.parse_args()
+    NAME, TOTAL_ITER = args.name, args.total
     if args.once:
         print(render())
         return
