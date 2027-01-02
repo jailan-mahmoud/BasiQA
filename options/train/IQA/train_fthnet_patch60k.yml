@@ -1,0 +1,168 @@
+# Strategy 6.1: full-resolution patch training (basiqa/data/patch_score_dataset.py,
+# basiqa/models/hyperiqa_patch_model.py). Each image gives one global view (the baseline input, a
+# crop of the 512 x 512 resized image) plus num_patches 384 x 384 patches cut from the full-size
+# original (about 1942 pixels), half of them centred near the optic disc or macula. One network
+# scores every view; the image score is 0.5 x global + 0.5 x mean(patches).
+#
+# Starts from the Swin-Tiny weights of Strategy 6.5 (train_fthnet_swinT_select60k.yml), so the
+# patches are the only change from that run. 8 images x 2 views = 16 views per step, the same
+# compute per iteration as the baseline's batch of 16.
+#
+# Landmarks: python tools/locate_landmarks.py   (writes datasets/FIQSDataset/landmarks.csv)
+# Rounds:    OPT=options/train/IQA/train_fthnet_patch60k.yml RUN=FTHNet_L_patch60k tools/run_rounds_queue.sh 0 0
+# Test:      python tools/evaluate_rounds.py --exp "experiments/FTHNet_L_patch60k_r{r}" --rounds 0-0 \
+#              --opt options/train/IQA/train_fthnet_patch60k.yml --out results/phase2_patch60k
+
+# general settings
+name: FTHNet_L_patch60k
+model_type: HyperIQAPatchModel
+patch_fusion:
+  global_weight: 0.5     # image score = w x mean(global views) + (1 - w) x mean(patches)
+  view_loss_weight: 0    # > 0 adds the loss on every view separately
+num_gpu: 1  # set num_gpu: 0 for cpu mode
+manual_seed: 2026
+seed_per_round: true
+multitrain: true
+round: 10  # 10-round cross-validation
+round_ids: ~  # e.g. [3] to train only round 3; ~ trains all rounds
+dataset_random_fetch: true  # needed for split_dir too (per-round split files)
+split_dir: ./splits/fqs_seed2026
+random_fetch_path: ./datasets/FIQSDataset/meta_data.xlsx
+val_ratio: 0.05
+test_ratio: 0.15  # held out per round as experiments/<name>/models/<round>_holdout.csv
+# if dataset_random_fetch is on, the csv_path would be disbaled in the train and val phase.
+# a new csv would be created and saved in the models folder
+
+
+# dataset and data loader settings
+datasets:
+  train:
+    name: FundusIQA
+    type: PatchScoreDataset
+    image_folder: ./datasets/FIQSDataset/images_512
+    full_image_folder: ./datasets/FIQSDataset/full_size_images
+    landmarks_csv: ./datasets/FIQSDataset/landmarks.csv
+    num_patches: 1        # patches per image per step
+    landmark_prob: 0.5    # chance a patch is centred near the disc or macula
+    jitter: 0.25          # shift of a landmark patch, fraction of the patch size
+    csv_path: ./datasets/FIQSDataset/divisions/cross_validation-00-train.xlsx
+    io_backend:
+      type: disk
+
+    full_score: 100
+    image_size: !!int 384
+    flip: true
+    square_cut: true
+    augment_ratio: 10
+    mean: [0.485, 0.456, 0.406]
+    std: [0.229, 0.224, 0.225]
+
+    # data loader
+    use_shuffle: true
+    num_worker_per_gpu: 4
+    batch_size_per_gpu: 8   # x 2 views = 16 views per step
+    dataset_enlarge_ratio: 1
+    prefetch_mode: ~
+
+  val:
+    name: testFundus
+    type: PatchScoreDataset
+    image_folder: ./datasets/FIQSDataset/images_512
+    full_image_folder: ./datasets/FIQSDataset/full_size_images
+    landmarks_csv: ./datasets/FIQSDataset/landmarks.csv
+    fixed_views: true     # 10 TenCrop global views + disc, macula and a grid of patches
+    grid: 4
+    csv_path: ./datasets/FIQSDataset/divisions/cross_validation-00-val.xlsx
+    io_backend:
+      type: disk
+
+    full_score: 100
+    image_size: 384
+    flip: false
+    square_cut: true
+    augment_ratio: 10
+    mean: [0.485, 0.456, 0.406]
+    std: [0.229, 0.224, 0.225]
+
+# network structures
+network_g:
+  type: FTHNet4
+  ffa_out_ch: 32
+  tn_in_ch: 384
+  hyper_in_ch: 384
+  embed_dim: 64
+  depths: [2, 2, 6, 2]
+  num_heads: [2, 4, 8, 16]
+  window_size: 12
+  drop_rate: 0.
+  attn_drop_rate: 0.
+  drop_path_rate: 0.1
+
+# path
+path:
+  pretrain_network_g: ./pretrained_weight/net_g_swinT_selected_C64.pth  # backbone only
+  param_key_g: params
+  strict_load_g: false  # FTHNet's own layers are not in the file and keep their random start
+  resume_state: ~
+
+# training settings
+train:
+  ema_decay: 0.99
+  optim_g:
+    type: Adam
+    lr: !!float 5e-5
+    weight_decay: 0.
+    betas: [0.9, 0.99]
+
+  scheduler:
+    type: LinearAnnealingLR
+    total_iter: 60000
+    eta_min: 0
+
+  total_iter: 60000
+  warmup_iter: 1000  # -1 for no warm up
+
+  # losses
+  pixel_opt:
+    type: SmoothL1Loss
+    loss_weight: !!float 1
+    reduction: mean
+
+
+# validation settings
+val:
+  val_freq: !!float 5000
+  save_img: true
+
+  metrics:
+    SRCC:
+      type: calculate_srcc
+      better: higher
+    PLCC:
+      type: calculate_plcc
+      better: higher
+    RMSE:
+      type: calculate_rmse
+      better: lower
+    PRsum:
+      type: calculate_PRsum
+      better: higher
+
+
+
+# logging settings
+logger:
+  print_freq: 1000
+  save_checkpoint_freq: !!float 5000
+  save_best: false
+  keep_last_checkpoint: true
+  save_best_checkpoint: true  # also keep <round>_net_g_best.pth (highest validation PRsum)
+  use_tb_logger: true
+  wandb:
+    project: ~
+    resume_id: ~
+
+# dist training settings
+dist_params:
+  backend: nccl
+  port: 29500

@@ -10,6 +10,10 @@ image of the round's held-out test split (<exp>/models/<r>_holdout.csv) and repo
   computes its metrics (with random crops; --random_repeats measures that noise separately);
 - a 95% bootstrap interval over the test images of each round.
 
+Patch models (model_type HyperIQAPatchModel, Strategy 6.1) are scored with their own fixed test
+views (PatchScoreDataset, fixed_views): the image score is the model's fusion of the 10 global
+TenCrop views and the full-resolution patches. Crop-level metrics then use the global views only.
+
 Across rounds it reports mean, standard deviation, median, range and two 95% intervals for the mean:
 a plain t interval and the Nadeau-Bengio corrected interval, which widens the variance by
 (1/k + n_test/n_train) because repeated random splits share training images.
@@ -39,6 +43,7 @@ sys.path.insert(0, osp.join(ROOT, 'basiqa'))
 from archs import build_network  # noqa: E402
 from data.score_csv3_dataset import ScoreImageDataset3  # noqa: E402
 from models.hyperiqa_model import TargetNet  # noqa: E402
+from data.patch_score_dataset import PatchScoreDataset  # noqa: E402
 
 # Table 1 of Gong et al. (2025), FQS dataset
 PAPER = {'FTHNet-L': {'SRCC': 0.9358, 'PLCC': 0.9442, 'RMSE': 7.024},
@@ -82,6 +87,29 @@ def predict(net, dataset, num_unique, batch_size, device):
     return preds.reshape(-1, num_unique).T  # (images, copies): copy k of image i is dataset index k*N + i
 
 
+@torch.no_grad()
+def predict_patch(net, dataset, global_weight, device):
+    """Per image: the 10 global view scores, the mean patch score and the fused score (x 100)."""
+    loader = torch.utils.data.DataLoader(dataset, batch_size=1, shuffle=False, num_workers=4)
+    crops, patch_mean, n_patch, fused = [], [], [], []
+    for batch in loader:
+        img, is_global = batch['image'][0].to(device), batch['is_global'][0]
+        out = net(img)
+        s = TargetNet(out).to(device)(out['target_in_vec']).view(-1).cpu().numpy() * 100.0
+        g, p = s[is_global.numpy()], s[~is_global.numpy()]
+        crops.append(g)
+        patch_mean.append(p.mean() if len(p) else np.nan)
+        n_patch.append(len(p))
+        fused.append(global_weight * g.mean() + (1 - global_weight) * p.mean() if len(p) else g.mean())
+    return np.stack(crops), np.array(patch_mean), np.array(n_patch), np.array(fused)
+
+
+def patch_dataset_opt(val_opt, csv_path):
+    opt = dict(val_opt, csv_path=csv_path, fixed_views=True, augment_ratio=None)
+    opt['io_backend'] = {'type': 'disk'}
+    return opt
+
+
 def dataset_opt(csv_path, images, fixed):
     return {'name': 'holdout', 'type': 'ScoreImageDataset3', 'image_folder': images, 'csv_path': csv_path,
             'io_backend': {'type': 'disk'}, 'full_score': 100, 'image_size': 384, 'flip': False,
@@ -112,11 +140,15 @@ def main():
     parser.add_argument('--random_repeats', type=int, default=0,
                         help='also run the authors\' random-crop evaluation this many times per round')
     parser.add_argument('--batch_size', type=int, default=20)
+    parser.add_argument('--title', default='Phase 1 baseline: FTHNet-L', help='heading of summary.md')
     args = parser.parse_args()
 
     os.makedirs(args.out, exist_ok=True)
     device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
-    net_opt = yaml.safe_load(open(args.opt))['network_g']
+    full_opt = yaml.safe_load(open(args.opt))
+    net_opt = full_opt['network_g']
+    is_patch = full_opt.get('model_type') == 'HyperIQAPatchModel'
+    global_weight = float((full_opt.get('patch_fusion') or {}).get('global_weight', 0.5))
 
     rows, author_rows = [], []
     sizes = {}
@@ -135,19 +167,27 @@ def main():
         n_unique = len(test)
         sizes = {'n_test': n_unique, 'n_train': len(pd.read_csv(osp.join(exp, 'models', f'{r}_train.csv')))}
 
-        crops = predict(net, ScoreImageDataset3(dataset_opt(test_csv, args.images, True)), n_unique,
-                        args.batch_size, device)
-        pd.DataFrame(crops, columns=[f'crop{k}' for k in range(10)]).assign(
-            file_name=test['file_name'], ground_truth=gt).to_csv(osp.join(args.out, f'round{r}_predictions.csv'),
-                                                                 index=False)
-        image_level = metrics(crops.mean(1), gt)
+        table = None
+        if is_patch:
+            crops, patch_mean, n_patch, image_pred = predict_patch(
+                net, PatchScoreDataset(patch_dataset_opt(full_opt['datasets']['val'], test_csv)), global_weight, device)
+            table = pd.DataFrame(crops, columns=[f'crop{k}' for k in range(10)]).assign(
+                patch_mean=patch_mean, n_patches=n_patch, prediction=image_pred)
+        else:
+            crops = predict(net, ScoreImageDataset3(dataset_opt(test_csv, args.images, True)), n_unique,
+                            args.batch_size, device)
+            image_pred = crops.mean(1)
+            table = pd.DataFrame(crops, columns=[f'crop{k}' for k in range(10)])
+        table.assign(file_name=test['file_name'], ground_truth=gt).to_csv(
+            osp.join(args.out, f'round{r}_predictions.csv'), index=False)
+        image_level = metrics(image_pred, gt)
         crop_level = metrics(crops.T.reshape(-1), np.tile(gt, 10))
-        ci = bootstrap_ci(crops.mean(1), gt)
+        ci = bootstrap_ci(image_pred, gt)
         row = {'round': r, **{f'image_{m}': v for m, v in image_level.items()},
                **{f'crop_{m}': v for m, v in crop_level.items()},
                **{f'image_{m}_ci': f'{lo:.4f} - {hi:.4f}' for m, (lo, hi) in ci.items()}}
 
-        for rep in range(args.random_repeats):
+        for rep in range(0 if is_patch else args.random_repeats):
             torch.manual_seed(1000 + rep)
             rand = predict(net, ScoreImageDataset3(dataset_opt(test_csv, args.images, False)), n_unique,
                            args.batch_size, device)
@@ -183,12 +223,13 @@ def main():
     # --- markdown report ---
     k = len(per_round)
     fmt = lambda m, x: f'{x:.3f}' if m == 'RMSE' else f'{x:.4f}'  # noqa: E731
-    lines = [f'# Phase 1 baseline: FTHNet-L, {k} rounds', '',
+    lines = [f'# {args.title}, {k} rounds', '',
              f'Held-out test split per round: {sizes["n_test"]} images; training: {sizes["n_train"]}. ' +
              ('Final EMA weights after the full schedule' if args.checkpoint == 'latest' else
               'EMA weights from the checkpoint with the best validation PRsum in each round') +
              '; fixed TenCrop test input.', '',
-             '## Test results (image level: mean of 10 crops per image)', '',
+             ('## Test results (image level: fused global views and patches)' if is_patch else
+              '## Test results (image level: mean of 10 crops per image)'), '',
              '| Metric | Mean ± SD | Median | Range | 95% CI (plain t) | 95% CI (corrected) | Paper |',
              '| --- | :---: | :---: | :---: | :---: | :---: | :---: |']
     for m in METRICS:
