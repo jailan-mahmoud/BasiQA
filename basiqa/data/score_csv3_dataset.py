@@ -8,6 +8,7 @@ from torchvision.transforms.functional import normalize
 from utils import FileClient, imfrombytes, img2tensor
 from utils.registry import DATASET_REGISTRY
 from .transforms import augment3
+from .label_file import apply_label_file
 from PIL import Image
 
 
@@ -64,6 +65,9 @@ class ScoreImageDataset3(data.Dataset):
             self.scores = pd_data['meanOpinionScore'].tolist()
         else:
             self.scores = [None] * len(self.image_names)
+        # optional target / loss weight from another table (Strategies 6.2, 6.3); off by default
+        self.scores, weights = apply_label_file(opt, self.image_names, self.scores)
+        self.weights = None if weights is None else list(weights)
 
         self.num_unique = len(self.image_names)
         if self.fixed_crops and self.augment_ratio != 10:
@@ -79,6 +83,8 @@ class ScoreImageDataset3(data.Dataset):
             new_score_list.extend(self.scores)
           self.image_names=new_image_list
           self.scores=new_score_list
+          if self.weights is not None:
+            self.weights = self.weights * self.augment_ratio
 
         # make the score in numpy format and between (0-1)
         if all(v is not None for v in self.scores):
@@ -108,7 +114,10 @@ class ScoreImageDataset3(data.Dataset):
         if self.mean is not None or self.std is not None:
             normalize(img_data, self.mean, self.std, inplace=True)
 
-        return {'image': img_data, 'score': score, 'img_path': img_path}
+        item = {'image': img_data, 'score': score, 'img_path': img_path}
+        if self.weights is not None:
+            item['weight'] = float(self.weights[index])
+        return item
 
     def __len__(self):
         return len(self.scores)

@@ -10,6 +10,14 @@ show an improvement.
 All numbers come from the 10-round baseline and are reproduced by
 [tools/run_budget.py](../../tools/run_budget.py).
 
+> **Update, 1 Jan 2027: reference baseline changed.** Phase 2 strategies are compared against the
+> paper's full-length **120k baseline** (the Phase 1 runs), not a 60k re-run. The 60k re-run stopped
+> after 3 rounds and is not used. Strategies still train for 60k iterations: the shorter schedule can
+> only work against them, so a gain over the 120k baseline cannot come from extra training. The
+> 60k-vs-120k checks in the sections below are superseded; the rest (round count, detectable
+> difference, the corrected test) still applies. Comparisons are run with
+> [tools/compare_rounds.py](../../tools/compare_rounds.py).
+
 **Recommendation in short:**
 
 - Train for **60,000 iterations** instead of 120,000, after confirming it with a 60k re-run of the

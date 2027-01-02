@@ -146,6 +146,8 @@ class HyperIQAModel(BaseModel):
     def feed_data(self, data):
         self.image = data['image'].to(self.device)
         self.score = data['score'].to(self.device)
+        # per-image loss weight (Strategy 6.3), only when the dataset has a weight_column
+        self.weight = data['weight'].to(self.device).float() if 'weight' in data else None
 
     def optimize_parameters(self, current_iter):
         self.optimizer_g.zero_grad()
@@ -163,7 +165,11 @@ class HyperIQAModel(BaseModel):
         loss_dict = OrderedDict()
         # pixel loss
         if self.cri_pix:
-            l_pix = self.cri_pix(self.output.float(), self.score.float())
+            if self.weight is None:
+                l_pix = self.cri_pix(self.output.float(), self.score.float())
+            else:  # weighted mean over the batch: sum(w * loss) / sum(w)
+                l_pix = self.cri_pix(self.output.float().view(-1, 1), self.score.float().view(-1, 1),
+                                     self.weight.view(-1, 1))
             l_total += l_pix
             loss_dict['l_pix'] = l_pix
         if self.cri_pix2:

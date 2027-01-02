@@ -40,6 +40,7 @@ from torchvision.transforms.functional import normalize
 
 from utils.registry import DATASET_REGISTRY
 from .transforms import augment3
+from .label_file import apply_label_file
 
 FOV_SAMPLE = 0.75   # uniform patch centres lie within this fraction of the FOV radius
 FOV_GRID = 0.6      # outermost test-grid centre, as a fraction of the FOV radius
@@ -66,13 +67,16 @@ class PatchScoreDataset(data.Dataset):
         csv_path = opt['csv_path']
         table = pd.read_excel(csv_path) if csv_path.lower().endswith(('.xlsx', '.xls')) else pd.read_csv(csv_path)
         names = table['file_name'].tolist()
-        scores = (table['meanOpinionScore'].to_numpy(float) / opt['full_score']
+        scores = (table['meanOpinionScore'].to_numpy(float)
                   if 'meanOpinionScore' in table.columns else np.full(len(names), np.nan))
+        scores, weights = apply_label_file(opt, names, list(scores))  # Strategies 6.2, 6.3; off by default
+        scores = np.asarray(scores, float) / opt['full_score']
         repeat = opt.get('augment_ratio') or 1
         if self.fixed:
             repeat = 1  # every view of an image is already in its one item
         self.names = names * repeat
         self.scores = np.tile(scores, repeat)
+        self.weights = None if weights is None else np.tile(weights, repeat)
 
         lm = pd.read_csv(opt['landmarks_csv']).set_index('file_name')
         missing = set(names) - set(lm.index)
@@ -159,8 +163,11 @@ class PatchScoreDataset(data.Dataset):
         views += [self._to_tensor(p) for p in patches]
         is_global = torch.zeros(len(views), dtype=torch.bool)
         is_global[:len(globals_)] = True
-        return {'image': torch.stack(views), 'is_global': is_global, 'score': score,
+        item = {'image': torch.stack(views), 'is_global': is_global, 'score': score,
                 'img_path': os.path.join(self.full_folder, name)}
+        if self.weights is not None:
+            item['weight'] = float(self.weights[index])
+        return item
 
     def __len__(self):
         return len(self.names)

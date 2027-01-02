@@ -38,6 +38,7 @@ class HyperIQAPatchModel(HyperIQAModel):
         self.image = data['image'].to(self.device)          # (B, V, 3, S, S)
         self.is_global = data['is_global'].to(self.device)  # (B, V)
         self.score = data['score'].to(self.device)
+        self.weight = data['weight'].to(self.device).float() if 'weight' in data else None
 
     @staticmethod
     def view_scores(net, image):
@@ -61,7 +62,11 @@ class HyperIQAPatchModel(HyperIQAModel):
         self.output = self.fuse(views, self.is_global)
 
         loss_dict = OrderedDict()
-        l_pix = self.cri_pix(self.output.float(), self.score.float())
+        if self.weight is None:
+            l_pix = self.cri_pix(self.output.float(), self.score.float())
+        else:  # weighted mean over the batch (Strategy 6.3)
+            l_pix = self.cri_pix(self.output.float().view(-1, 1), self.score.float().view(-1, 1),
+                                 self.weight.view(-1, 1))
         loss_dict['l_pix'] = l_pix
         l_total = l_pix
         if self.view_loss_weight > 0:
